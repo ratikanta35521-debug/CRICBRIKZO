@@ -1,0 +1,8 @@
+{
+  "name": "Cricbrikzo",
+  "description": "High-speed Cricbuzz-style Live Cricket Portal, Ball-by-Ball Scoring Console, Local Tournaments & AI Cricket Analyst powered by Turso.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
