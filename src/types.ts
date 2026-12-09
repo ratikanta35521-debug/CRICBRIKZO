@@ -407,3 +407,11 @@ export interface LiveApiErrorState {
   errorCode: 'API_KEY_MISSING' | 'QUOTA_EXCEEDED' | 'INVALID_ID' | 'API_ERROR';
   error: string;
 }
+
+export interface AuthUser {
+  id: number;
+  name: string;
+  mobile: string;
+  isAdmin: boolean;
+  createdAt?: string;
+}
