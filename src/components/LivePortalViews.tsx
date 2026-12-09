@@ -10,6 +10,7 @@ interface RealScheduleViewProps {
   onSelectMatch: (id: string) => void;
   onRefresh: () => void;
   title?: string;
+  fixedFilter?: 'ALL' | 'LIVE' | 'UPCOMING' | 'RESULT';
 }
 
 export const RealScheduleView: React.FC<RealScheduleViewProps> = ({
@@ -19,40 +20,49 @@ export const RealScheduleView: React.FC<RealScheduleViewProps> = ({
   onSelectMatch,
   onRefresh,
   title = 'International, IPL & Domestic Matches',
+  fixedFilter,
 }) => {
-  const [filter, setFilter] = useState<'ALL' | 'LIVE' | 'UPCOMING' | 'RESULT'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'LIVE' | 'UPCOMING' | 'RESULT'>(
+    fixedFilter || 'ALL'
+  );
+
+  const activeFilter = fixedFilter || filter;
 
   const filtered = matches.filter((m) => {
-    if (filter === 'ALL') return true;
-    if (filter === 'LIVE') return Boolean(m.matchStarted && !m.matchEnded);
-    if (filter === 'UPCOMING') return !m.matchStarted;
-    if (filter === 'RESULT') return Boolean(m.matchEnded);
+    if (activeFilter === 'ALL') return true;
+    if (activeFilter === 'LIVE') return Boolean(m.matchStarted && !m.matchEnded);
+    if (activeFilter === 'UPCOMING') return !m.matchStarted && !m.matchEnded;
+    if (activeFilter === 'RESULT') return Boolean(m.matchEnded);
     return true;
   });
+
+  const HeaderIcon = activeFilter === 'RESULT' ? Trophy : Calendar;
 
   return (
     <div className="space-y-4">
       <div className="bg-white dark:bg-[#131B24] rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <Calendar className="w-5 h-5 text-[#009270]" />
-          {title}
+        <h2 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2 min-w-0">
+          <HeaderIcon className="w-5 h-5 text-[#009270] shrink-0" />
+          <span className="truncate">{title}</span>
         </h2>
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0E151D] rounded-lg overflow-x-auto no-scrollbar">
-          {(['ALL', 'LIVE', 'UPCOMING', 'RESULT'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                filter === f
-                  ? 'bg-white dark:bg-[#131B24] text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {f === 'ALL' ? 'All' : f === 'LIVE' ? 'Live' : f === 'UPCOMING' ? 'Upcoming' : 'Results'}
-            </button>
-          ))}
-        </div>
+        {!fixedFilter && (
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0E151D] rounded-lg overflow-x-auto no-scrollbar max-w-full">
+            {(['ALL', 'LIVE', 'UPCOMING', 'RESULT'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFilter(f)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  filter === f
+                    ? 'bg-white dark:bg-[#131B24] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {f === 'ALL' ? 'All' : f === 'LIVE' ? 'Live' : f === 'UPCOMING' ? 'Upcoming' : 'Results'}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {apiError ? (

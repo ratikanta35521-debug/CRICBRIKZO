@@ -22,10 +22,12 @@ interface LiveMatchCenterProps {
   match: CricApiMatch | null;
   scorecard: CricApiScorecardPayload | null;
   matchInfo: Record<string, unknown> | null;
+  cachedSquads?: CricApiSquadTeam[] | null;
   loading: boolean;
   apiError: LiveApiErrorState | null;
+  isAdminUnlocked?: boolean;
   onRefreshNow: () => void;
-  onOpenAdmin: () => void;
+  onOpenAdmin?: () => void;
   onOpenLocalMatches: () => void;
 }
 
@@ -35,25 +37,27 @@ export const LiveMatchCenter: React.FC<LiveMatchCenterProps> = ({
   match,
   scorecard,
   matchInfo,
+  cachedSquads,
   loading,
   apiError,
+  isAdminUnlocked = false,
   onRefreshNow,
   onOpenAdmin,
   onOpenLocalMatches,
 }) => {
   const [activeTab, setActiveTab] = useState<LiveCenterTab>('summary');
   const [collapsedInnings, setCollapsedInnings] = useState<Record<number, boolean>>({});
-  const [squads, setSquads] = useState<CricApiSquadTeam[] | null>(null);
+  const [squads, setSquads] = useState<CricApiSquadTeam[] | null>(cachedSquads ?? null);
   const [squadLoading, setSquadLoading] = useState(false);
   const [squadError, setSquadError] = useState<string | null>(null);
 
   useEffect(() => {
-    setSquads(null);
+    setSquads(cachedSquads ?? null);
     setSquadError(null);
-  }, [match?.id]);
+  }, [match?.id, cachedSquads]);
 
   useEffect(() => {
-    if (activeTab === 'squads' && match?.id && !squads && !squadLoading && !squadError) {
+    if (activeTab === 'squads' && match?.id && squads === null && !squadLoading && !squadError) {
       setSquadLoading(true);
       fetch(`/api/match-squad/${encodeURIComponent(match.id)}`)
         .then(async (res) => {
@@ -107,14 +111,16 @@ export const LiveMatchCenter: React.FC<LiveMatchCenterProps> = ({
           >
             Open Local Matches Scorer
           </button>
-          <button
-            type="button"
-            onClick={onOpenAdmin}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
-          >
-            <Shield className="w-3.5 h-3.5" />
-            Admin Console
-          </button>
+          {isAdminUnlocked && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Admin Panel
+            </button>
+          )}
         </div>
       </div>
     );
@@ -122,10 +128,17 @@ export const LiveMatchCenter: React.FC<LiveMatchCenterProps> = ({
 
   if (loading && !match) {
     return (
-      <div className="bg-white dark:bg-[#131B24] rounded-xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-        <div className="h-6 w-2/3 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
-        <div className="h-4 w-1/2 bg-slate-100 dark:bg-slate-800/70 rounded animate-pulse" />
-        <div className="h-32 bg-slate-100 dark:bg-slate-800/50 rounded animate-pulse" />
+      <div className="bg-white dark:bg-[#131B24] rounded-xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="h-4 w-36 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
+          <div className="h-4 w-20 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
+        </div>
+        <div className="h-7 w-3/4 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="h-16 bg-slate-100 dark:bg-slate-800/70 rounded-lg animate-pulse" />
+          <div className="h-16 bg-slate-100 dark:bg-slate-800/70 rounded-lg animate-pulse" />
+        </div>
+        <div className="h-36 bg-slate-100 dark:bg-slate-800/50 rounded-lg animate-pulse" />
       </div>
     );
   }
@@ -305,99 +318,103 @@ export const LiveMatchCenter: React.FC<LiveMatchCenterProps> = ({
             <>
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 {/* Active/Top Batters */}
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                  <div className="px-3 py-2 bg-slate-50 dark:bg-[#0E151D] border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden min-w-0">
+                  <div className="px-3 py-2 bg-slate-50 dark:bg-[#0E151D] border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
                     {latestInning.inning} — Batting
                   </div>
-                  <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50/70 dark:bg-[#0E151D] text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                      <tr>
-                        <th className="py-2 px-3">Batter</th>
-                        <th className="py-2 px-2 text-right">R</th>
-                        <th className="py-2 px-2 text-right">B</th>
-                        <th className="py-2 px-2 text-right">4s</th>
-                        <th className="py-2 px-2 text-right">6s</th>
-                        <th className="py-2 px-3 text-right">SR</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {(latestInning.batting || [])
-                        .filter((b) => isLive ? (b['dismissal-text'] === 'not out' || !b.dismissal) : true)
-                        .slice(0, isLive ? 4 : 6)
-                        .map((b, i) => (
-                          <tr key={`${b.batsman.name}-${i}`}>
-                            <td className="py-2.5 px-3">
-                              <div className="font-semibold text-[#009270] dark:text-emerald-400">
-                                {b.batsman.name}
-                                {(b['dismissal-text'] === 'not out' || !b.dismissal) && isLive ? '*' : ''}
-                              </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {b['dismissal-text'] || 'not out'}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num font-bold">{b.r}</td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                              {b.b}
-                            </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                              {b['4s']}
-                            </td>
-                            <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                              {b['6s']}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                              {Number(b.sr || 0).toFixed(1)}
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-slate-50/70 dark:bg-[#0E151D] text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                        <tr>
+                          <th className="py-2 px-3">Batter</th>
+                          <th className="py-2 px-2 text-right">R</th>
+                          <th className="py-2 px-2 text-right">B</th>
+                          <th className="py-2 px-2 text-right">4s</th>
+                          <th className="py-2 px-2 text-right">6s</th>
+                          <th className="py-2 px-3 text-right">SR</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {(latestInning.batting || [])
+                          .filter((b) => isLive ? (b['dismissal-text'] === 'not out' || !b.dismissal) : true)
+                          .slice(0, isLive ? 4 : 6)
+                          .map((b, i) => (
+                            <tr key={`${b.batsman.name}-${i}`}>
+                              <td className="py-2.5 px-3">
+                                <div className="font-semibold text-[#009270] dark:text-emerald-400 whitespace-nowrap">
+                                  {b.batsman.name}
+                                  {(b['dismissal-text'] === 'not out' || !b.dismissal) && isLive ? '*' : ''}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {b['dismissal-text'] || 'not out'}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num font-bold">{b.r}</td>
+                              <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                                {b.b}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                                {b['4s']}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                                {b['6s']}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                                {Number(b.sr || 0).toFixed(1)}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
 
                 {/* Bowling */}
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden min-w-0">
                   <div className="px-3 py-2 bg-slate-50 dark:bg-[#0E151D] border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
                     Bowling Figures
                   </div>
-                  <table className="w-full text-left text-xs sm:text-sm">
-                    <thead className="bg-slate-50/70 dark:bg-[#0E151D] text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                      <tr>
-                        <th className="py-2 px-3">Bowler</th>
-                        <th className="py-2 px-2 text-right">O</th>
-                        <th className="py-2 px-2 text-right">M</th>
-                        <th className="py-2 px-2 text-right">R</th>
-                        <th className="py-2 px-2 text-right">W</th>
-                        <th className="py-2 px-3 text-right">ECO</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {(latestInning.bowling || []).slice(0, 6).map((bl, i) => (
-                        <tr key={`${bl.bowler.name}-${i}`}>
-                          <td className="py-2.5 px-3 font-semibold text-[#009270] dark:text-emerald-400">
-                            {bl.bowler.name}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-mono-num">{bl.o}</td>
-                          <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                            {bl.m}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                            {bl.r}
-                          </td>
-                          <td className="py-2.5 px-2 text-right font-mono-num font-bold text-slate-900 dark:text-white">
-                            {bl.w}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                            {Number(bl.eco || 0).toFixed(2)}
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-slate-50/70 dark:bg-[#0E151D] text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                        <tr>
+                          <th className="py-2 px-3">Bowler</th>
+                          <th className="py-2 px-2 text-right">O</th>
+                          <th className="py-2 px-2 text-right">M</th>
+                          <th className="py-2 px-2 text-right">R</th>
+                          <th className="py-2 px-2 text-right">W</th>
+                          <th className="py-2 px-3 text-right">ECO</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {(latestInning.bowling || []).slice(0, 6).map((bl, i) => (
+                          <tr key={`${bl.bowler.name}-${i}`}>
+                            <td className="py-2.5 px-3 font-semibold text-[#009270] dark:text-emerald-400 whitespace-nowrap">
+                              {bl.bowler.name}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono-num">{bl.o}</td>
+                            <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                              {bl.m}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                              {bl.r}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono-num font-bold text-slate-900 dark:text-white">
+                              {bl.w}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono-num text-slate-600 dark:text-slate-300">
+                              {Number(bl.eco || 0).toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1">
-                <span>Live scorecard synced from CricketData API (auto-refreshes every 30s)</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1">
+                <span>Live scorecard synced from server cache (auto-refreshes every 30s)</span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('scorecard')}
@@ -408,10 +425,33 @@ export const LiveMatchCenter: React.FC<LiveMatchCenterProps> = ({
               </div>
             </>
           ) : (
-            <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-              {activeData.matchStarted
-                ? 'Fetching live innings breakdown...'
-                : `Match scheduled: ${activeData.dateTimeGMT || activeData.date || 'Upcoming'}. Full scorecard will appear once play starts.`}
+            <div className="py-6 px-4 rounded-lg bg-slate-50 dark:bg-[#0E151D] border border-slate-200 dark:border-slate-800 text-center space-y-3">
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                {activeData.matchStarted
+                  ? 'Innings breakdown is loading from live feed...'
+                  : `Scheduled Start: ${activeData.dateTimeGMT || activeData.date || 'Upcoming Fixture'}`}
+              </p>
+              {activeData.venue && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Venue: {activeData.venue}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('squads')}
+                  className="px-3 py-1.5 rounded-lg bg-[#009270] text-white text-xs font-semibold cursor-pointer"
+                >
+                  View Playing XI / Squads
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('info')}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Match Info
+                </button>
+              </div>
             </div>
           )}
         </div>
