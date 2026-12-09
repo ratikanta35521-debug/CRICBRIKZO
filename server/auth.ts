@@ -16,13 +16,28 @@ function timingSafeCompareStrings(a: string, b: string): boolean {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-function verifyScryptHash(password: string, stored: string): boolean {
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyScryptHash(password: string, stored: string): boolean {
   const [salt, hexHash] = stored.split(':');
   if (!salt || !hexHash) return false;
   const derived = crypto.scryptSync(password, salt, 32);
   const target = Buffer.from(hexHash, 'hex');
   if (derived.length !== target.length) return false;
   return crypto.timingSafeEqual(derived, target);
+}
+
+export function normalizeMobile(raw: string): string {
+  const cleaned = raw.replace(/[\s()-]/g, '').trim();
+  return cleaned;
+}
+
+export function isValidMobile(mobile: string): boolean {
+  return /^\+?[0-9]{10,15}$/.test(mobile);
 }
 
 export async function verifyAdminPassword(candidate: string): Promise<boolean> {
@@ -41,21 +56,54 @@ export async function verifyAdminPassword(candidate: string): Promise<boolean> {
   return verifyScryptHash(candidate, storedHash);
 }
 
-export function issueAdminToken(): string {
-  const payload = Buffer.from(
-    JSON.stringify({
-      role: 'admin',
-      iat: Date.now(),
-      exp: Date.now() + 1000 * 60 * 60 * 12,
-    })
-  ).toString('base64url');
+export interface AuthUserSummary {
+  id: number;
+  name: string;
+  mobile: string;
+  isAdmin: boolean;
+  createdAt?: string;
+}
+
+export interface SessionTokenPayload {
+  role: 'admin' | 'user';
+  userId?: number;
+  name?: string;
+  mobile?: string;
+  isAdmin: boolean;
+  iat: number;
+  exp: number;
+}
+
+function signPayload(payloadObj: SessionTokenPayload): string {
+  const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
   const sig = crypto.createHmac('sha256', getSigningKey()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-export function verifyAdminToken(token: string): boolean {
+export function issueAdminToken(): string {
+  return signPayload({
+    role: 'admin',
+    isAdmin: true,
+    iat: Date.now(),
+    exp: Date.now() + 1000 * 60 * 60 * 12,
+  });
+}
+
+export function issueUserToken(user: AuthUserSummary): string {
+  return signPayload({
+    role: user.isAdmin ? 'admin' : 'user',
+    userId: user.id,
+    name: user.name,
+    mobile: user.mobile,
+    isAdmin: user.isAdmin,
+    iat: Date.now(),
+    exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
+  });
+}
+
+export function verifySessionToken(token: string): SessionTokenPayload | null {
   const parts = token.split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expectedSig = crypto
     .createHmac('sha256', getSigningKey())
@@ -65,30 +113,66 @@ export function verifyAdminToken(token: string): boolean {
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return false;
+    return null;
   }
 
   try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      role?: string;
-      exp?: number;
-    };
-    return parsed.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SessionTokenPayload;
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return parsed;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+export function verifyAdminToken(token: string): boolean {
+  const session = verifySessionToken(token);
+  return Boolean(session && (session.role === 'admin' || session.isAdmin));
+}
+
+export async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
   const token = authHeader.slice(7).trim();
-  if (!verifyAdminToken(token)) {
+  const session = verifySessionToken(token);
+  if (!session) {
     res.status(401).json({ error: 'Invalid or expired session' });
     return;
   }
-  next();
+
+  // Passcode-based admin token (no userId)
+  if (session.role === 'admin' && !session.userId) {
+    next();
+    return;
+  }
+
+  // User account token: verify live is_admin flag in Turso DB
+  if (session.userId) {
+    try {
+      const row = await db.execute({
+        sql: `SELECT is_admin FROM users WHERE id = ?`,
+        args: [session.userId],
+      });
+      if (row.rows.length > 0 && Number(row.rows[0].is_admin) === 1) {
+        next();
+        return;
+      }
+    } catch {
+      res.status(500).json({ error: 'Failed to verify admin privileges' });
+      return;
+    }
+  }
+
+  res.status(403).json({ error: 'Admin privileges required' });
+}
+
+export function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  return authHeader.slice(7).trim() || null;
 }
