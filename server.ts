@@ -6,7 +6,18 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { db, initSchema } from './server/db.ts';
 import { seedInitialDataIfEmpty } from './server/seed.ts';
-import { issueAdminToken, requireAdmin, verifyAdminPassword } from './server/auth.ts';
+import {
+  extractBearerToken,
+  hashPassword,
+  isValidMobile,
+  issueAdminToken,
+  issueUserToken,
+  normalizeMobile,
+  requireAdmin,
+  verifyAdminPassword,
+  verifyScryptHash,
+  verifySessionToken,
+} from './server/auth.ts';
 import {
   formatOvers,
   formatShortName,
@@ -19,6 +30,7 @@ import {
 } from './server/cricketEngine.ts';
 import {
   CricketApiError,
+  fetchFullMatchDetail,
   fetchLiveMatches,
   fetchMatchInfo,
   fetchMatchScorecard,
@@ -136,6 +148,17 @@ async function startServer() {
   app.get('/api/live-matches', async (_req, res) => {
     try {
       const result = await fetchLiveMatches();
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
+      res.json(result);
+    } catch (err) {
+      handleCricketApiError(err, res);
+    }
+  });
+
+  app.get('/api/match-detail/:id', async (req, res) => {
+    try {
+      const result = await fetchFullMatchDetail(req.params.id);
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
       res.json(result);
     } catch (err) {
       handleCricketApiError(err, res);
@@ -145,6 +168,7 @@ async function startServer() {
   app.get('/api/match-info/:id', async (req, res) => {
     try {
       const result = await fetchMatchInfo(req.params.id);
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
       res.json(result);
     } catch (err) {
       handleCricketApiError(err, res);
@@ -154,6 +178,7 @@ async function startServer() {
   app.get('/api/match-scorecard/:id', async (req, res) => {
     try {
       const result = await fetchMatchScorecard(req.params.id);
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
       res.json(result);
     } catch (err) {
       handleCricketApiError(err, res);
@@ -163,6 +188,7 @@ async function startServer() {
   app.get('/api/match-squad/:id', async (req, res) => {
     try {
       const result = await fetchMatchSquad(req.params.id);
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=60');
       res.json(result);
     } catch (err) {
       handleCricketApiError(err, res);
@@ -172,6 +198,7 @@ async function startServer() {
   app.get('/api/series-list', async (_req, res) => {
     try {
       const result = await fetchSeriesList();
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=60');
       res.json(result);
     } catch (err) {
       handleCricketApiError(err, res);
@@ -181,6 +208,7 @@ async function startServer() {
   app.get('/api/series-info/:id', async (req, res) => {
     try {
       const result = await fetchSeriesInfo(req.params.id);
+      res.setHeader('Cache-Control', 'public, max-age=45, stale-while-revalidate=45');
       res.json(result);
     } catch (err) {
       handleCricketApiError(err, res);
@@ -482,6 +510,132 @@ async function startServer() {
   });
 
   // ==========================================================================
+  // Visitor Registration & Login (Turso DB users table)
+  // ==========================================================================
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const rawMobile = typeof req.body?.mobile === 'string' ? req.body.mobile : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const mobile = normalizeMobile(rawMobile);
+
+      if (name.length < 2 || name.length > 60) {
+        res.status(400).json({ error: 'Name must be between 2 and 60 characters.' });
+        return;
+      }
+      if (!isValidMobile(mobile)) {
+        res.status(400).json({ error: 'Enter a valid 10–15 digit mobile number.' });
+        return;
+      }
+      if (password.length < 6 || password.length > 100) {
+        res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+        return;
+      }
+
+      const existing = await db.execute({
+        sql: `SELECT id FROM users WHERE mobile = ?`,
+        args: [mobile],
+      });
+      if (existing.rows.length > 0) {
+        res.status(409).json({ error: 'An account with this mobile number already exists.' });
+        return;
+      }
+
+      const passwordHash = hashPassword(password);
+      const createdAt = new Date().toISOString();
+      const inserted = await db.execute({
+        sql: `INSERT INTO users (name, mobile, password_hash, is_admin, created_at)
+              VALUES (?, ?, ?, 0, ?)`,
+        args: [name, mobile, passwordHash, createdAt],
+      });
+      const userId = Number(inserted.lastInsertRowid);
+      const user = { id: userId, name, mobile, isAdmin: false, createdAt };
+      const token = issueUserToken(user);
+      res.status(201).json({ token, user });
+    } catch (err) {
+      console.error('POST /api/auth/register error:', err);
+      res.status(500).json({ error: 'Registration failed. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const rawMobile = typeof req.body?.mobile === 'string' ? req.body.mobile : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const mobile = normalizeMobile(rawMobile);
+
+      if (!isValidMobile(mobile) || !password) {
+        res.status(400).json({ error: 'Valid mobile number and password are required.' });
+        return;
+      }
+
+      const result = await db.execute({
+        sql: `SELECT id, name, mobile, password_hash, is_admin, created_at FROM users WHERE mobile = ?`,
+        args: [mobile],
+      });
+      if (result.rows.length === 0) {
+        res.status(401).json({ error: 'Invalid mobile number or password.' });
+        return;
+      }
+
+      const row = result.rows[0];
+      if (!verifyScryptHash(password, String(row.password_hash))) {
+        res.status(401).json({ error: 'Invalid mobile number or password.' });
+        return;
+      }
+
+      const user = {
+        id: Number(row.id),
+        name: String(row.name),
+        mobile: String(row.mobile),
+        isAdmin: Number(row.is_admin) === 1,
+        createdAt: String(row.created_at),
+      };
+      const token = issueUserToken(user);
+      res.json({ token, user });
+    } catch (err) {
+      console.error('POST /api/auth/login error:', err);
+      res.status(500).json({ error: 'Sign in failed. Please try again.' });
+    }
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Not signed in' });
+        return;
+      }
+      const session = verifySessionToken(token);
+      if (!session || !session.userId) {
+        res.status(401).json({ error: 'Invalid or expired session' });
+        return;
+      }
+      const result = await db.execute({
+        sql: `SELECT id, name, mobile, is_admin, created_at FROM users WHERE id = ?`,
+        args: [session.userId],
+      });
+      if (result.rows.length === 0) {
+        res.status(401).json({ error: 'Account not found' });
+        return;
+      }
+      const row = result.rows[0];
+      res.json({
+        user: {
+          id: Number(row.id),
+          name: String(row.name),
+          mobile: String(row.mobile),
+          isAdmin: Number(row.is_admin) === 1,
+          createdAt: String(row.created_at),
+        },
+      });
+    } catch (err) {
+      console.error('GET /api/auth/me error:', err);
+      res.status(500).json({ error: 'Failed to load profile' });
+    }
+  });
+
+  // ==========================================================================
   // Admin / Live Scorer Protected Endpoints
   // ==========================================================================
   app.post('/api/admin/login', async (req, res) => {
@@ -489,7 +643,7 @@ async function startServer() {
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
       const valid = await verifyAdminPassword(password);
       if (!valid) {
-        res.status(401).json({ error: 'Incorrect scorer passcode' });
+        res.status(401).json({ error: 'Incorrect admin password' });
         return;
       }
       const token = issueAdminToken();
@@ -502,6 +656,45 @@ async function startServer() {
 
   app.get('/api/admin/verify', requireAdmin, (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get('/api/admin/users', requireAdmin, async (_req, res) => {
+    try {
+      const rows = await db.execute(
+        `SELECT id, name, mobile, is_admin, created_at FROM users ORDER BY id DESC LIMIT 100`
+      );
+      res.json({
+        users: rows.rows.map((r) => ({
+          id: Number(r.id),
+          name: String(r.name),
+          mobile: String(r.mobile),
+          isAdmin: Number(r.is_admin) === 1,
+          createdAt: String(r.created_at),
+        })),
+      });
+    } catch (err) {
+      console.error('GET /api/admin/users error:', err);
+      res.status(500).json({ error: 'Failed to load users' });
+    }
+  });
+
+  app.put('/api/admin/users/:id/admin', requireAdmin, async (req, res) => {
+    try {
+      const userId = Number(req.params.id);
+      const isAdmin = req.body?.isAdmin ? 1 : 0;
+      if (!Number.isInteger(userId) || userId <= 0) {
+        res.status(400).json({ error: 'Invalid user ID' });
+        return;
+      }
+      await db.execute({
+        sql: `UPDATE users SET is_admin = ? WHERE id = ?`,
+        args: [isAdmin, userId],
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('PUT /api/admin/users/:id/admin error:', err);
+      res.status(500).json({ error: 'Failed to update user role' });
+    }
   });
 
   app.post('/api/admin/tournaments', requireAdmin, async (req, res) => {
